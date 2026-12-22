@@ -15,6 +15,7 @@ Includes SVD-based polar decomposition (`rotationPart`), corrected moment-matrix
    - GitHub Actions CI builds binaries for **Windows (`.mll`, Maya 2018–2027)**, **macOS (`.bundle`, Maya 2019–2027; Universal `x86_64` + `arm64` for 2024+)**, and **Linux (`.so`, Maya 2018–2027)**.
    - Linux prebuilt `.so` binaries target EL8+ (glibc 2.28+, e.g., Rocky/RHEL 8/9, Ubuntu 20.04+); on older EL7 systems, build from source with `build.py`.
 2. Extract the ZIP and drag and drop `install.mel` into the Maya viewport.
+   - On Windows, extract to an ASCII-only folder path (spaces are supported, e.g. `C:/MayaPlugins/...`; Maya's module and Python plugin loaders on Windows do not load from paths containing non-ASCII characters).
 3. Select the goal/reference mesh first, Shift-select the target mesh last, and click **Create shapeFlow** or **Create shapeMatching**.
 4. Enable **Active** and press **Play / Stop**.
    - Sample scenes (`examples/*.ma`) can be opened from the **Samples** menu in the UI.
@@ -24,6 +25,7 @@ Includes SVD-based polar decomposition (`rotationPart`), corrected moment-matrix
 1. [GitHub Releases](https://github.com/shizuo-kaji/ShapeFlowMaya/releases/latest) から [**`ShapeFlowMaya-all-platforms.zip`**](https://github.com/shizuo-kaji/ShapeFlowMaya/releases/latest/download/ShapeFlowMaya-all-platforms.zip) をダウンロードします（GitHub Actions CI が Windows `.mll` / macOS `.bundle` [2024+ Universal] / Linux `.so` をビルドして同梱）。
    - Linux 版バイナリ（`.so`）は EL8 以降（glibc 2.28+）を対象としています（EL7 環境では `build.py` でソースビルドしてください）。
 2. ZIP を展開し、`install.mel` を Maya のビューポートにドラッグ＆ドロップするとモジュールが登録されます（macOS の検疫属性も解除されます）。
+   - Windows では非 ASCII 文字（日本語フォルダ名など）を含まないパスへ展開してください（スペースは可。例: `C:/MayaPlugins/...`）。
 3. 目標メッシュ → 変形対象メッシュの順に選択し、作成後に **Active** をオンにして再生してください。
    - サンプルシーン（`examples/*.ma`）は UI の **サンプル** メニューから開けます。
 - **アップデート方法**: 新しい Release ZIP を展開し（Windows で Maya 起動中は `.mll` ロック回避のため別フォルダへの展開を推奨）、新しい `install.mel` をドラッグ＆ドロップすると `.mod` の参照先・シェルフ・UI が更新されます（現在のシーンで旧ノードを使用中の場合のみ Maya を再起動してください。Maya 終了中なら既存フォルダの上書き展開でも更新できます）。

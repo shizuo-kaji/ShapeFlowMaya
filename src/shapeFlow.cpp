@@ -41,6 +41,7 @@ public:
     static MObject aSlider;
     static MObject aDeltaTime;
     static MObject aShapeMatchingWeight;
+    static MObject aStepSize;
 
 private:
     struct SimState {
@@ -61,6 +62,7 @@ MObject ShapeFlow::aReset;
 MObject ShapeFlow::aSlider;
 MObject ShapeFlow::aDeltaTime;
 MObject ShapeFlow::aShapeMatchingWeight;
+MObject ShapeFlow::aStepSize;
 
 void* ShapeFlow::creator() { return new ShapeFlow; }
 
@@ -101,6 +103,7 @@ MStatus ShapeFlow::deform(MDataBlock& data, MItGeometry& itGeo, const MMatrix& /
     double delta = static_cast<double>(data.inputValue(aDeltaTime).asFloat());
     double sm_weight = static_cast<double>(data.inputValue(aShapeMatchingWeight).asFloat());
     double sliderVal = static_cast<double>(data.inputValue(aSlider).asFloat());
+    double stepSize = static_cast<double>(data.inputValue(aStepSize).asFloat());
 
     int num = static_cast<int>(pts.length());
     if (num == 0) {
@@ -134,8 +137,9 @@ MStatus ShapeFlow::deform(MDataBlock& data, MItGeometry& itGeo, const MMatrix& /
         return MS::kSuccess;
     }
 
-    // Time-gated stepping: advance only when slider moves forward
+    // Time-gated stepping with optional fixed stepSize
     if (sliderVal > st.lastSlider + 1e-6) {
+        const double ds = sliderVal - st.lastSlider;
         st.lastSlider = sliderVal;
 
         MatrixXd end(3, num);
@@ -145,30 +149,37 @@ MStatus ShapeFlow::deform(MDataBlock& data, MItGeometry& itGeo, const MMatrix& /
             end(2, i) = endPoints[i].z;
         }
 
-        Vector3d current_center = st.current.rowwise().mean();
         Vector3d end_center = end.rowwise().mean();
-
-        MatrixXd curC = st.current.colwise() - current_center;
         MatrixXd endC = end.colwise() - end_center;
-
         Matrix3d EE = endC * endC.transpose();
         double reg = std::max(1e-10 * EE.trace(), 1e-12);
         Matrix3d B = (EE + reg * Matrix3d::Identity()).inverse();
-        Matrix3d A = curC * endC.transpose();
-        Matrix3d AB = A * B;
-        Matrix3d ABB = AB * B;
+        const double endNorm = endC.norm();
 
-        MatrixXd Diff = rotationPart(AB) * endC - curC;
-        MatrixXd Grad = endC.norm() * curC.norm() * ABB * (A.transpose() * ABB - Matrix3d::Identity()) * endC;
-        // Clamp step magnitude to avoid numerical explosion on large delta
-        double curScale = std::max(curC.norm(), 1.0);
-        MatrixXd step = delta * (sm_weight * Diff - Grad);
-        double stepNorm = step.norm();
-        if (std::isfinite(stepNorm) && stepNorm > 0.5 * curScale) {
-            step *= (0.5 * curScale) / stepNorm;
-        }
-        if (step.allFinite()) {
-            st.current = (curC + step).colwise() + current_center;
+        const int m = (stepSize > 1e-6)
+            ? std::min(200, std::max(1, static_cast<int>(std::floor(ds / stepSize + 0.5))))
+            : 1;
+        for (int k = 0; k < m; k++) {
+            Vector3d current_center = st.current.rowwise().mean();
+            MatrixXd curC = st.current.colwise() - current_center;
+            Matrix3d A = curC * endC.transpose();
+            Matrix3d AB = A * B;
+            Matrix3d ABB = AB * B;
+
+            MatrixXd Diff = rotationPart(AB) * endC - curC;
+            MatrixXd Grad = endNorm * curC.norm() * ABB * (A.transpose() * ABB - Matrix3d::Identity()) * endC;
+            // Clamp step magnitude to avoid numerical explosion on large delta
+            double curScale = std::max(curC.norm(), 1.0);
+            MatrixXd step = delta * (sm_weight * Diff - Grad);
+            double stepNorm = step.norm();
+            if (std::isfinite(stepNorm) && stepNorm > 0.5 * curScale) {
+                step *= (0.5 * curScale) / stepNorm;
+            }
+            if (step.allFinite()) {
+                st.current = (curC + step).colwise() + current_center;
+            } else {
+                break;
+            }
         }
     }
 
@@ -193,7 +204,7 @@ MStatus ShapeFlow::initialize() {
     addAttribute(aSlider);
     attributeAffects(aSlider, outputGeom);
 
-    aActive = nAttr.create("active", "active", MFnNumericData::kBoolean, false);
+    aActive = nAttr.create("active", "active", MFnNumericData::kBoolean, true);
     nAttr.setKeyable(true);
     nAttr.setStorable(true);
     addAttribute(aActive);
@@ -217,6 +228,13 @@ MStatus ShapeFlow::initialize() {
     nAttr.setStorable(true);
     addAttribute(aShapeMatchingWeight);
     attributeAffects(aShapeMatchingWeight, outputGeom);
+
+    aStepSize = nAttr.create("stepSize", "stsz", MFnNumericData::kFloat, 0.0f);
+    nAttr.setMin(0.0);
+    nAttr.setKeyable(true);
+    nAttr.setStorable(true);
+    addAttribute(aStepSize);
+    attributeAffects(aStepSize, outputGeom);
 
     return MS::kSuccess;
 }

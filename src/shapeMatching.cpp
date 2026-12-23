@@ -42,6 +42,7 @@ public:
     static MObject aDeltaTime;
     static MObject aStiffness;
     static MObject aAttenuation;
+    static MObject aStepSize;
 
 private:
     struct SimState {
@@ -64,6 +65,7 @@ MObject ShapeMatching::aReset;
 MObject ShapeMatching::aDeltaTime;
 MObject ShapeMatching::aStiffness;
 MObject ShapeMatching::aAttenuation;
+MObject ShapeMatching::aStepSize;
 
 void* ShapeMatching::creator() { return new ShapeMatching; }
 
@@ -105,6 +107,7 @@ MStatus ShapeMatching::deform(MDataBlock& data, MItGeometry& itGeo, const MMatri
     double delta = static_cast<double>(data.inputValue(aDeltaTime).asFloat());
     double stiffness = static_cast<double>(data.inputValue(aStiffness).asFloat());
     double attenuation = static_cast<double>(data.inputValue(aAttenuation).asFloat());
+    double stepSize = static_cast<double>(data.inputValue(aStepSize).asFloat());
 
     int num = static_cast<int>(pts.length());
     if (num == 0) {
@@ -140,8 +143,9 @@ MStatus ShapeMatching::deform(MDataBlock& data, MItGeometry& itGeo, const MMatri
         return MS::kSuccess;
     }
 
-    // Time-gated stepping: advance only when slider moves forward
+    // Time-gated stepping with unconditional substep stability & optional fixed stepSize
     if (sliderVal > st.lastSlider + 1e-6) {
+        const double ds = sliderVal - st.lastSlider;
         st.lastSlider = sliderVal;
 
         MatrixXd end(3, num);
@@ -156,14 +160,33 @@ MStatus ShapeMatching::deform(MDataBlock& data, MItGeometry& itGeo, const MMatri
 
         MatrixXd curC = st.current.colwise() - current_center;
         MatrixXd endC = end.colwise() - end_center;
-        // Correct orientation: moment = current * end^T maps end -> current via R * end
-        Matrix3d moment = curC * endC.transpose();
-        Matrix3d R = rotationPart(moment);
 
-        st.velocity += delta * stiffness * (R * endC - curC);
-        curC += delta * st.velocity;
-        st.velocity *= attenuation;
-        if (curC.allFinite()) {
+        const int m = (stepSize > 1e-6)
+            ? std::min(200, std::max(1, static_cast<int>(std::floor(ds / stepSize + 0.5))))
+            : 1;
+        const double posDelta = std::max(0.0, delta);
+        const double posStiff = std::max(0.0, stiffness);
+        const double lam = posDelta * posDelta * posStiff;
+        const int s = std::min(64, std::max(1, static_cast<int>(std::ceil(std::sqrt(lam)))));
+        const double h = posDelta / static_cast<double>(s);
+        const double attClamped = std::max(0.0, std::min(1.0, attenuation));
+        const double att = std::pow(attClamped, 1.0 / static_cast<double>(s));
+
+        bool ok = true;
+        for (int k = 0; k < m * s; k++) {
+            // Correct orientation: moment = current * end^T maps end -> current via R * end
+            Matrix3d moment = curC * endC.transpose();
+            Matrix3d R = rotationPart(moment);
+            st.velocity += h * posStiff * (R * endC - curC);
+            curC += h * st.velocity;
+            st.velocity *= att;
+            if (!curC.allFinite() || !st.velocity.allFinite()) {
+                st.velocity.setZero();
+                ok = false;
+                break;
+            }
+        }
+        if (ok && curC.allFinite()) {
             st.current = curC.colwise() + current_center;
         }
     }
@@ -189,7 +212,7 @@ MStatus ShapeMatching::initialize() {
     addAttribute(aSlider);
     attributeAffects(aSlider, outputGeom);
 
-    aActive = nAttr.create("active", "active", MFnNumericData::kBoolean, false);
+    aActive = nAttr.create("active", "active", MFnNumericData::kBoolean, true);
     nAttr.setKeyable(true);
     nAttr.setStorable(true);
     addAttribute(aActive);
@@ -201,7 +224,7 @@ MStatus ShapeMatching::initialize() {
     addAttribute(aReset);
     attributeAffects(aReset, outputGeom);
 
-    aDeltaTime = nAttr.create("delta", "delta", MFnNumericData::kFloat, 0.01f);
+    aDeltaTime = nAttr.create("delta", "delta", MFnNumericData::kFloat, 0.08f);
     nAttr.setMin(0.0);
     nAttr.setKeyable(true);
     nAttr.setStorable(true);
@@ -214,13 +237,20 @@ MStatus ShapeMatching::initialize() {
     addAttribute(aStiffness);
     attributeAffects(aStiffness, outputGeom);
 
-    aAttenuation = nAttr.create("attenuation", "att", MFnNumericData::kFloat, 0.9f);
+    aAttenuation = nAttr.create("attenuation", "att", MFnNumericData::kFloat, 0.85f);
     nAttr.setMin(0.0);
     nAttr.setMax(1.0);
     nAttr.setKeyable(true);
     nAttr.setStorable(true);
     addAttribute(aAttenuation);
     attributeAffects(aAttenuation, outputGeom);
+
+    aStepSize = nAttr.create("stepSize", "stsz", MFnNumericData::kFloat, 0.0f);
+    nAttr.setMin(0.0);
+    nAttr.setKeyable(true);
+    nAttr.setStorable(true);
+    addAttribute(aStepSize);
+    attributeAffects(aStepSize, outputGeom);
 
     return MS::kSuccess;
 }
